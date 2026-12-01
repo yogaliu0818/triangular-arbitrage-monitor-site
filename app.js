@@ -59,14 +59,13 @@ function render(data) {
   $('statusDot').style.background = data.errors.length ? '#ef7182' : '#57d6b2';
   $('error').textContent = data.errors.join('；');
   $('error').classList.toggle('hidden', !data.errors.length);
-  if (!data.opportunities.length) { rows.innerHTML = '<tr><td colspan="5" class="empty">目前沒有可賺取的三角套利組合。</td></tr>'; return; }
-  rows.innerHTML = data.opportunities.map((item, index) => `<tr>
-    <td>${String(index + 1).padStart(2, '0')}</td>
-    <td class="route">${item.assets.join(' → ')}</td>
-    <td class="countries">${item.countries.join(' · ')}</td>
-    <td class="profit">+${percent.format(item.profitPct)}%</td>
-    <td class="cost">${percent.format(item.costPct)}%</td>
-  </tr>`).join('');
+  if (!data.opportunities.length) { rows.innerHTML = '<div class="empty empty-state"><span class="empty-mark">∅</span><strong>目前沒有可賺取的三角套利組合</strong><small>已完成即時掃描，找到正回報後會顯示在這裡。</small></div>'; return; }
+  rows.innerHTML = data.opportunities.map((item, index) => `<article class="opportunity-card">
+    <div class="card-top"><span class="rank">${String(index + 1).padStart(2, '0')}</span><span class="live-chip">LIVE</span></div>
+    <div class="route">${item.assets.join(' <span>→</span> ')}</div>
+    <div class="countries">${item.countries.join(' · ')}</div>
+    <div class="card-bottom"><div><small>預估可賺</small><strong class="profit">+${percent.format(item.profitPct)}%</strong></div><div class="cost-block"><small>估算成本</small><b>${percent.format(item.costPct)}%</b></div></div>
+  </article>`).join('');
 }
 
 async function refresh() {
