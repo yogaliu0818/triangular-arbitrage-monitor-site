@@ -29,7 +29,7 @@ function findTopTen(edges) {
     const profitPct = (net - 1) * 100;
     const assets = [start, first.to, second.to, start];
     const key = assets.slice(0, 3).sort().join('-');
-    if (profitPct > CONFIG.minProfitPct && !results.some((item) => item.key === key)) results.push({ key, assets, countries: assets.slice(0, 3).map((asset) => COUNTRIES[asset] || '加密資產'), profitPct, finalAmount: CONFIG.principal * net, costPct: (1 - net / gross) * 100 });
+    if (!results.some((item) => item.key === key)) results.push({ key, assets, countries: assets.slice(0, 3).map((asset) => COUNTRIES[asset] || '加密資產'), profitPct, finalAmount: CONFIG.principal * net, costPct: (1 - net / gross) * 100 });
   }
   return results.sort((a, b) => b.profitPct - a.profitPct).slice(0, 10);
 }
@@ -57,19 +57,22 @@ function render(data) {
   $('resultCount').textContent = `${data.opportunities.length} 組`;
   $('principal').textContent = `${money.format(data.config.principal)} TWD`;
   $('updatedAt').textContent = data.updatedAt ? new Date(data.updatedAt).toLocaleTimeString('zh-TW') : '尚無資料';
-  $('statusText').textContent = data.errors.length ? '資料更新失敗' : '資料正常';
+  const profitable = data.opportunities.filter((item) => item.profitPct > 0).length;
+  $('statusText').textContent = data.errors.length ? '資料更新失敗' : (profitable ? `${profitable} 組具理論正收益` : '目前無淨收益');
   $('statusDot').style.background = data.errors.length ? '#ef7182' : '#57d6b2';
   $('error').textContent = data.errors.join('；');
   $('error').classList.toggle('hidden', !data.errors.length);
-  if (!data.opportunities.length) { rows.innerHTML = '<tr><td colspan="6" class="empty">目前沒有扣除成本後仍為正的組合。</td></tr>'; return; }
+  if (!data.opportunities.length) { rows.innerHTML = '<tr><td colspan="6" class="empty">目前沒有可形成三段閉環的資料。</td></tr>'; return; }
   rows.innerHTML = data.opportunities.map((item, index) => `<tr>
     <td>${String(index + 1).padStart(2, '0')}</td>
     <td class="route">${item.assets.join(' → ')}</td>
     <td class="countries">${item.countries.join(' · ')}</td>
-    <td class="profit">+${percent.format(item.profitPct)}%</td>
+    <td class="${item.profitPct > 0 ? 'profit' : 'loss'}">${item.profitPct > 0 ? '+' : ''}${percent.format(item.profitPct)}%</td>
     <td class="cost">${percent.format(item.costPct)}%</td>
     <td>${money.format(item.finalAmount)} TWD</td>
   </tr>`).join('');
+  if (!data.opportunities.some((item) => item.profitPct > 0)) $('error').textContent = '目前前十大候選組合扣除成本後都不是正收益，以下仍列出計算結果供比較。';
+  $('error').classList.toggle('hidden', data.opportunities.some((item) => item.profitPct > 0));
 }
 
 async function refresh() {
