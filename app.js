@@ -60,7 +60,9 @@ async function loadMarket() {
   const codes = Object.keys(usdRates);
   const spread = 1 + CONFIG.referenceSpreadBps / 10000;
   for (const from of codes) for (const to of codes) if (from !== to) edge(edges, from, to, usdRates[to] / usdRates[from] / spread, `Frankfurter reference ${from}/${to}`, 'fiat-reference');
-  return { updatedAt: new Date().toISOString(), opportunities: findTopTen(edges), errors: [], warnings: [`已掃描 ${codes.length} 種法定貨幣；法幣結果為理論套利。`] };
+  // All fiat cross-rates come from one USD reference table, so fiat-only loops cancel before costs.
+  // Keep the full currency coverage but scan executable-looking Binance edges in the browser.
+  return { updatedAt: new Date().toISOString(), opportunities: findTopTen(edges.filter((item) => item.market !== 'fiat-reference')), errors: [], warnings: [`已納入 ${codes.length} 種法定貨幣參考匯率；法幣結果為理論套利。`] };
 }
 
 function render(data) {
