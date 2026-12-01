@@ -1,54 +1,66 @@
 const percent = new Intl.NumberFormat('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 const $ = (id) => document.getElementById(id);
+const CONFIG = { feeBps: 10, slippageBps: 5, referenceSpreadBps: 8, minProfitPct: 0 };
+const currencyNames = new Map();
 
-const ASSETS = ['TWD', 'USD', 'JPY', 'EUR', 'GBP', 'HKD', 'BTC', 'ETH', 'USDT', 'USDC'];
-const COUNTRIES = { TWD: '台灣', USD: '美國', JPY: '日本', EUR: '歐洲', GBP: '英國', HKD: '香港' };
-const CONFIG = { feeBps: 10, slippageBps: 5, fxSpreadBps: 8, minProfitPct: 0 };
-
-function edge(edges, from, to, rate, source, kind) {
-  if (Number.isFinite(rate) && rate > 0) edges.push({ from, to, rate, source, kind });
+function edge(edges, from, to, rate, source, market) {
+  if (Number.isFinite(rate) && rate > 0) edges.push({ from, to, rate, source, market });
 }
 
-function addPair(edges, symbol, bid, ask) {
-  const match = /^(BTC|ETH|USDT|USDC)(USDT|USDC|USD)$/.exec(symbol);
-  if (!match) return;
-  const [, base, quote] = match;
-  edge(edges, base, quote, bid, `Binance ${symbol}`, 'crypto');
-  edge(edges, quote, base, 1 / ask, `Binance ${symbol}`, 'crypto');
+function addBinancePair(edges, symbol, bid, ask) {
+  edge(edges, symbol.baseAsset, symbol.quoteAsset, bid, `Binance ${symbol.symbol} Bid`, 'binance-spot');
+  edge(edges, symbol.quoteAsset, symbol.baseAsset, 1 / ask, `Binance ${symbol.symbol} Ask`, 'binance-spot');
 }
 
 function findTopTen(edges) {
+  const nodes = [...new Set(edges.flatMap((item) => [item.from, item.to]))];
   const byFrom = new Map();
   for (const item of edges) { if (!byFrom.has(item.from)) byFrom.set(item.from, []); byFrom.get(item.from).push(item); }
   const results = [];
-  for (const start of ASSETS) for (const first of byFrom.get(start) || []) for (const second of byFrom.get(first.to) || []) for (const third of byFrom.get(second.to) || []) {
+  for (const start of nodes) for (const first of byFrom.get(start) || []) for (const second of byFrom.get(first.to) || []) for (const third of byFrom.get(second.to) || []) {
     if (first.to === start || second.to === start || second.to === first.from || third.to !== start) continue;
+    if (![first, second, third].every((item) => item.market === first.market)) continue;
     const gross = first.rate * second.rate * third.rate;
     const net = gross * Math.pow(1 - CONFIG.feeBps / 10000, 3) * (1 - CONFIG.slippageBps / 10000);
     const profitPct = (net - 1) * 100;
+    if (profitPct <= CONFIG.minProfitPct) continue;
     const assets = [start, first.to, second.to, start];
-    const key = assets.slice(0, 3).sort().join('-');
-    if (!results.some((item) => item.key === key)) results.push({ key, assets, countries: assets.slice(0, 3).map((asset) => COUNTRIES[asset] || '加密資產'), profitPct, costPct: (1 - net / gross) * 100 });
+    const key = `${first.market}:${assets.slice(0, 3).join('-')}`;
+    if (results.some((item) => item.key === key)) continue;
+    results.push({ key, assets, countries: assets.slice(0, 3).map((asset) => currencyNames.get(asset) || '加密資產'), profitPct, costPct: (1 - net / gross) * 100 });
   }
-  return results.filter((item) => item.profitPct > CONFIG.minProfitPct).sort((a, b) => b.profitPct - a.profitPct).slice(0, 10);
+  return results.sort((a, b) => b.profitPct - a.profitPct).slice(0, 10);
+}
+
+async function json(url) {
+  const response = await fetch(url, { cache: 'no-store' });
+  if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+  return response.json();
 }
 
 async function loadMarket() {
-  const [bookTickers, fxResponse] = await Promise.all([
-    fetch('https://api.binance.com/api/v3/ticker/bookTicker').then((r) => { if (!r.ok) throw new Error(`Binance ${r.status}`); return r.json(); }),
-    fetch('https://api.frankfurter.dev/v2/rates?base=USD&quotes=EUR,GBP,JPY,HKD,TWD').then((r) => { if (!r.ok) throw new Error(`Frankfurter ${r.status}`); return r.json(); })
+  const [exchangeInfo, bookTickers, currencies, rates] = await Promise.all([
+    json('https://api.binance.com/api/v3/exchangeInfo'),
+    json('https://api.binance.com/api/v3/ticker/bookTicker'),
+    json('https://api.frankfurter.dev/v2/currencies'),
+    json('https://api.frankfurter.dev/v2/rates?base=USD')
   ]);
+  const tickers = new Map(bookTickers.map((item) => [item.symbol, item]));
   const edges = [];
-  for (const ticker of bookTickers) addPair(edges, ticker.symbol, Number(ticker.bidPrice), Number(ticker.askPrice));
-  const fxRates = { USD: 1 };
-  for (const item of fxResponse) fxRates[item.quote] = Number(item.rate);
-  for (const [quote, rate] of Object.entries(fxRates)) if (quote !== 'USD') {
-    const spread = 1 + CONFIG.fxSpreadBps / 10000;
-    edge(edges, 'USD', quote, rate / spread, `FX reference USD/${quote}`, 'fiat');
-    edge(edges, quote, 'USD', 1 / (rate * spread), `FX reference USD/${quote}`, 'fiat');
+  for (const symbol of exchangeInfo.symbols) {
+    if (symbol.status !== 'TRADING' || symbol.isSpotTradingAllowed === false) continue;
+    const ticker = tickers.get(symbol.symbol);
+    if (ticker) addBinancePair(edges, symbol, Number(ticker.bidPrice), Number(ticker.askPrice));
   }
-  for (const stable of ['USDT', 'USDC']) { const rate = 1 - CONFIG.fxSpreadBps / 10000; edge(edges, 'USD', stable, rate, 'USD stablecoin estimate', 'stablecoin'); edge(edges, stable, 'USD', rate, 'USD stablecoin estimate', 'stablecoin'); }
-  return { updatedAt: new Date().toISOString(), opportunities: findTopTen(edges), errors: [] };
+  const fiatCodes = new Set(currencies.filter((item) => item.type === 'currency').map((item) => item.iso_code));
+  fiatCodes.add('USD');
+  for (const item of currencies) if (fiatCodes.has(item.iso_code)) currencyNames.set(item.iso_code, item.name);
+  const usdRates = { USD: 1 };
+  for (const item of rates) if (fiatCodes.has(item.quote)) usdRates[item.quote] = Number(item.rate);
+  const codes = Object.keys(usdRates);
+  const spread = 1 + CONFIG.referenceSpreadBps / 10000;
+  for (const from of codes) for (const to of codes) if (from !== to) edge(edges, from, to, usdRates[to] / usdRates[from] / spread, `Frankfurter reference ${from}/${to}`, 'fiat-reference');
+  return { updatedAt: new Date().toISOString(), opportunities: findTopTen(edges), errors: [], warnings: [`已掃描 ${codes.length} 種法定貨幣；法幣結果為理論套利。`] };
 }
 
 function render(data) {
@@ -60,17 +72,12 @@ function render(data) {
   $('error').textContent = data.errors.join('；');
   $('error').classList.toggle('hidden', !data.errors.length);
   if (!data.opportunities.length) { rows.innerHTML = '<div class="empty empty-state"><span class="empty-mark">∅</span><strong>目前沒有可賺取的三角套利組合</strong><small>已完成即時掃描，找到正回報後會顯示在這裡。</small></div>'; return; }
-  rows.innerHTML = data.opportunities.map((item, index) => `<article class="opportunity-card">
-    <div class="card-top"><span class="rank">${String(index + 1).padStart(2, '0')}</span><span class="live-chip">LIVE</span></div>
-    <div class="route">${item.assets.join(' <span>→</span> ')}</div>
-    <div class="countries">${item.countries.join(' · ')}</div>
-    <div class="card-bottom"><div><small>預估可賺</small><strong class="profit">+${percent.format(item.profitPct)}%</strong></div><div class="cost-block"><small>估算成本</small><b>${percent.format(item.costPct)}%</b></div></div>
-  </article>`).join('');
+  rows.innerHTML = data.opportunities.map((item, index) => `<article class="opportunity-card"><div class="card-top"><span class="rank">${String(index + 1).padStart(2, '0')}</span><span class="live-chip">LIVE</span></div><div class="route">${item.assets.join(' <span>→</span> ')}</div><div class="countries">${item.countries.join(' · ')}</div><div class="card-bottom"><div><small>預估可賺</small><strong class="profit">+${percent.format(item.profitPct)}%</strong></div><div class="cost-block"><small>估算成本</small><b>${percent.format(item.costPct)}%</b></div></div></article>`).join('');
 }
 
 async function refresh() {
   $('statusText').textContent = '更新中…';
-  try { render({ ...(await loadMarket()), config: CONFIG }); }
+  try { render(await loadMarket()); }
   catch (error) { $('statusText').textContent = '無法連線'; $('error').textContent = error.message; $('error').classList.remove('hidden'); }
 }
 
