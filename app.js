@@ -55,11 +55,11 @@ function render(data) {
   const rows = $('rows');
   $('resultCount').textContent = `${data.opportunities.length} 組`;
   $('updatedAt').textContent = data.updatedAt ? new Date(data.updatedAt).toLocaleTimeString('zh-TW') : '尚無資料';
-  $('statusText').textContent = data.errors.length ? '資料更新失敗' : (data.opportunities.length ? `${data.opportunities.length} 組可賺錢` : '目前無可賺組合');
+  $('statusText').textContent = data.errors.length ? '資料更新失敗' : (data.opportunities.length ? `${data.opportunities.length} 組可賺錢` : '目前沒有可賺取的三角套利');
   $('statusDot').style.background = data.errors.length ? '#ef7182' : '#57d6b2';
   $('error').textContent = data.errors.join('；');
   $('error').classList.toggle('hidden', !data.errors.length);
-  if (!data.opportunities.length) { rows.innerHTML = '<tr><td colspan="5" class="empty">目前沒有扣除手續費與滑價後仍可賺錢的組合。</td></tr>'; return; }
+  if (!data.opportunities.length) { rows.innerHTML = '<tr><td colspan="5" class="empty">目前沒有可賺取的三角套利組合。</td></tr>'; return; }
   rows.innerHTML = data.opportunities.map((item, index) => `<tr>
     <td>${String(index + 1).padStart(2, '0')}</td>
     <td class="route">${item.assets.join(' → ')}</td>
