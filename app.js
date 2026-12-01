@@ -80,3 +80,4 @@ async function refresh() {
 
 $('refresh').addEventListener('click', refresh);
 refresh();
+setInterval(refresh, 5 * 60 * 1000);
